@@ -21,7 +21,7 @@
  */
 package tapasco.parser
 
-import java.nio.file.Path
+import java.nio.file.{Path, Paths}
 
 import fastparse.all._
 import tapasco.base._
@@ -41,7 +41,7 @@ private object ComposeParser {
       composition = c,
       designFrequency = f,
       _implementation = "Vivado"
-    ))
+    )).resolvePaths(Paths.get("")) // CLI paths are relative to the working directory
     }
 
   private val jobid = identity[ComposeJob] _

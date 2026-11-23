@@ -100,6 +100,13 @@ final case class ComposeJob(
   /** Returns a list of [[tapasco.base.Target]]s selected in this job. */
   def targets: Seq[Target] =
     for {a <- architectures.toSeq.sortBy(_.name); p <- platforms.toSeq.sortBy(_.name)} yield Target(a, p)
+
+  /** Returns a copy with relative extra plugin/constraint paths resolved against `base` and made absolute. */
+  def resolvePaths(base: Path): ComposeJob = {
+    def abs(ps: Option[Seq[Path]]): Option[Seq[Path]] =
+      ps map (_ map (p => base.toAbsolutePath.resolve(p).normalize()))
+    copy(extraPlugins = abs(extraPlugins), extraConstraints = abs(extraConstraints))
+  }
 }
 
 /**
@@ -290,4 +297,16 @@ object HighLevelSynthesisJob extends Builds[HighLevelSynthesisJob]
 
 object DesignSpaceExplorationJob extends Builds[DesignSpaceExplorationJob]
 
-object Job extends Builds[Job]
+object Job extends Builds[Job] {
+  /** Resolves relative paths in a job against `base`, e.g. the directory containing the jobs file. */
+  def resolvePaths(job: Job, base: Path): Job = job match {
+    case cj: ComposeJob => cj.resolvePaths(base)
+    case j => j
+  }
+
+  /** Resolves relative paths in jobs read from the file at `file` against that file's directory. */
+  def resolvePathsFrom(jobs: Seq[Job], file: Path): Seq[Job] = {
+    val base = Option(file.toAbsolutePath.getParent) getOrElse file.toAbsolutePath
+    jobs map (resolvePaths(_, base))
+  }
+}
