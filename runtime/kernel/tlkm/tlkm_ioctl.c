@@ -49,14 +49,14 @@ tlkm_ioctl_enum_devices(struct file *fp, unsigned int ioctl,
 {
 	size_t i;
 	struct tlkm_ioctl_enum_devices_cmd ret;
+	memset(&ret, 0, sizeof(ret));
 	LOG(TLKM_LF_IOCTL, "enumerate devices command received");
 	ret.num_devs = tlkm_bus_num_devices();
 	LOG(TLKM_LF_IOCTL, "has %zd devices", ret.num_devs);
 	for (i = 0; i < ret.num_devs; ++i) {
 		struct tlkm_device *pd = tlkm_bus_get_device(i);
 		if (pd) {
-			strncpy(ret.devs[i].name, pd->name, TLKM_DEVNAME_SZ);
-			ret.devs[i].name[TLKM_DEVNAME_SZ - 1] = '\0';
+			strscpy(ret.devs[i].name, pd->name, TLKM_DEVNAME_SZ);
 			ret.devs[i].vendor_id = pd->vendor_id;
 			ret.devs[i].product_id = pd->product_id;
 			ret.devs[i].dev_id = pd->dev_id;

@@ -92,8 +92,7 @@ struct tlkm_device *tlkm_bus_new_device(struct tlkm_class *cls, int vendor_id,
 			kfree(dev);
 			return NULL;
 		}
-		strncpy(dev->name, cls->name, TLKM_DEVICE_NAME_LEN);
-		dev->name[TLKM_DEVICE_NAME_LEN - 1] = '\0';
+		strscpy(dev->name, cls->name, TLKM_DEVICE_NAME_LEN);
 		mutex_init(&dev->mtx);
 		return dev;
 	} else {
