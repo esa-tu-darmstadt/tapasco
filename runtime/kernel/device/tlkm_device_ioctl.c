@@ -19,6 +19,7 @@
  */
 #include <linux/uaccess.h>
 #include <linux/string.h>
+#include <linux/bug.h>
 #include <linux/miscdevice.h>
 #include <linux/eventfd.h>
 #include "tlkm_logging.h"
@@ -65,6 +66,7 @@ long tlkm_device_ioctl_info(struct file *fp, unsigned int ioctl,
 	kinfo.dev_id = c->dev_id;
 	kinfo.vendor_id = kdev->vendor_id;
 	kinfo.product_id = kdev->product_id;
+	BUILD_BUG_ON(sizeof(kinfo.name) < sizeof(kdev->cls->name));
 	strscpy(kinfo.name, kdev->cls->name, TLKM_DEVNAME_SZ);
 	if (copy_to_user((void __user *)info, &kinfo, sizeof(kinfo))) {
 		ERR("could not copy all bytes to user space");

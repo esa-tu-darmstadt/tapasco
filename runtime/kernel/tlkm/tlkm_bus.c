@@ -21,6 +21,7 @@
 #include <linux/slab.h>
 #include <linux/gfp.h>
 #include <linux/string.h>
+#include <linux/bug.h>
 #include <linux/mutex.h>
 #include <linux/perf_event.h>
 #include "tlkm_bus.h"
@@ -92,6 +93,7 @@ struct tlkm_device *tlkm_bus_new_device(struct tlkm_class *cls, int vendor_id,
 			kfree(dev);
 			return NULL;
 		}
+		BUILD_BUG_ON(sizeof(dev->name) < sizeof(cls->name));
 		strscpy(dev->name, cls->name, TLKM_DEVICE_NAME_LEN);
 		mutex_init(&dev->mtx);
 		return dev;

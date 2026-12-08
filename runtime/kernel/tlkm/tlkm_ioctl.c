@@ -23,6 +23,7 @@
 //!
 #include <linux/uaccess.h>
 #include <linux/string.h>
+#include <linux/bug.h>
 #include "tlkm_bus.h"
 #include "tlkm_module.h"
 #include "tlkm_logging.h"
@@ -56,6 +57,7 @@ tlkm_ioctl_enum_devices(struct file *fp, unsigned int ioctl,
 	for (i = 0; i < ret.num_devs; ++i) {
 		struct tlkm_device *pd = tlkm_bus_get_device(i);
 		if (pd) {
+			BUILD_BUG_ON(sizeof(ret.devs[i].name) < sizeof(pd->name));
 			strscpy(ret.devs[i].name, pd->name, TLKM_DEVNAME_SZ);
 			ret.devs[i].vendor_id = pd->vendor_id;
 			ret.devs[i].product_id = pd->product_id;
