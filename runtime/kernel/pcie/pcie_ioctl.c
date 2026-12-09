@@ -20,7 +20,6 @@
 #include <linux/uaccess.h>
 #include "tlkm_logging.h"
 #include "tlkm_device.h"
-#include "dma/tlkm_dma.h"
 #include "user/tlkm_device_ioctl_cmds.h"
 #include "pcie/pcie_device.h"
 #include "pcie/pcie_svm.h"

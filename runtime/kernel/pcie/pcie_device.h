@@ -26,7 +26,6 @@
 #include <linux/mutex.h>
 #include <linux/version.h>
 #include "tlkm_types.h"
-#include "dma/tlkm_dma.h"
 #include "pcie/pcie_irq.h"
 #include "pcie/pcie_irq_aws.h"
 #include "zynq/zynq_irq.h"
@@ -36,6 +35,8 @@
 #define TLKM_DMA_BUFFER_MAX_SIZE (4UL << 20)
 /* cap on the total size of the kernel buffers of one device */
 #define TLKM_GP_BUFFER_MAX_TOTAL (256UL << 20)
+
+typedef enum { TO_DEV, FROM_DEV } dma_direction_t;
 
 uint32_t get_xdma_reg_addr(uint32_t target, uint32_t channel, uint32_t offset);
 
