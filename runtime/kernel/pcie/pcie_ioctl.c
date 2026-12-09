@@ -105,6 +105,7 @@ long pcie_ioctl_dma_buffer_allocate(
 	struct tlkm_pcie_device *pdev =
 		(struct tlkm_pcie_device *)inst->private_data;
 
+	mutex_lock(&pdev->dma_buffer_mtx);
 	for (i = 0; i < TLKM_PCIE_NUM_DMA_BUFFERS; ++i) {
 		if (pdev->dma_buffer[i].ptr == 0) {
 			DEVLOG(inst->dev_id, TLKM_LF_IOCTL,
@@ -125,65 +126,101 @@ long pcie_ioctl_dma_buffer_allocate(
 				       "Allocate of DMA buffer failed.");
 				memset(&pdev->dma_buffer[i], 0,
 				       sizeof(pdev->dma_buffer[0]));
+				mutex_unlock(&pdev->dma_buffer_mtx);
 				return err;
 			}
 
 			param->buffer_id = i;
 			param->addr = pdev->dma_buffer[i].ptr_dev;
 
+			mutex_unlock(&pdev->dma_buffer_mtx);
 			return 0;
 		}
 	}
+	mutex_unlock(&pdev->dma_buffer_mtx);
 
 	DEVERR(inst->dev_id, "No free slots for DMA buffers left.");
 	return -EMFILE;
 }
 
-long pcie_ioctl_dma_buffer_free(struct tlkm_device *inst,
-				struct tlkm_dma_buffer_op __user *param)
+/**
+ * look up an allocated DMA buffer and lock the DMA buffer array
+ *
+ * @param inst TLKM device the buffer belongs to
+ * @param buffer_id index of the DMA buffer as passed from user space
+ * @return pointer to the DMA buffer with dma_buffer_mtx held, which must be
+ *         released with unlock_dma_buffer(); NULL without the lock if
+ *         buffer_id is out of range or the buffer is not allocated
+ */
+static struct dma_buf *lock_dma_buffer(struct tlkm_device *inst,
+				       size_t buffer_id)
 {
 	struct tlkm_pcie_device *pdev =
 		(struct tlkm_pcie_device *)inst->private_data;
 
-	pcie_device_dma_free_buffer(
-		inst->dev_id, inst, &pdev->dma_buffer[param->buffer_id].ptr,
-		&pdev->dma_buffer[param->buffer_id].ptr_dev,
-		pdev->dma_buffer[param->buffer_id].direction,
-		pdev->dma_buffer[param->buffer_id].size);
+	if (buffer_id >= TLKM_PCIE_NUM_DMA_BUFFERS) {
+		DEVERR(inst->dev_id, "invalid DMA buffer id %zu", buffer_id);
+		return NULL;
+	}
+	mutex_lock(&pdev->dma_buffer_mtx);
+	if (!pdev->dma_buffer[buffer_id].ptr) {
+		mutex_unlock(&pdev->dma_buffer_mtx);
+		DEVERR(inst->dev_id, "DMA buffer %zu is not allocated",
+		       buffer_id);
+		return NULL;
+	}
+	return &pdev->dma_buffer[buffer_id];
+}
 
-	memset(&pdev->dma_buffer[param->buffer_id], 0,
-	       sizeof(pdev->dma_buffer[0]));
+static void unlock_dma_buffer(struct tlkm_device *inst)
+{
+	struct tlkm_pcie_device *pdev =
+		(struct tlkm_pcie_device *)inst->private_data;
+	mutex_unlock(&pdev->dma_buffer_mtx);
+}
 
+long pcie_ioctl_dma_buffer_free(struct tlkm_device *inst,
+				struct tlkm_dma_buffer_op __user *param)
+{
+	struct dma_buf *buf = lock_dma_buffer(inst, param->buffer_id);
+	if (!buf)
+		return -EINVAL;
+
+	pcie_device_dma_free_buffer(inst->dev_id, inst, &buf->ptr,
+				    &buf->ptr_dev, buf->direction, buf->size);
+	memset(buf, 0, sizeof(*buf));
+
+	unlock_dma_buffer(inst);
 	return 0;
 }
 
 long pcie_ioctl_dma_buffer_to_dev(struct tlkm_device *inst,
 				  struct tlkm_dma_buffer_op __user *param)
 {
-	struct tlkm_pcie_device *pdev =
-		(struct tlkm_pcie_device *)inst->private_data;
+	struct dma_buf *buf = lock_dma_buffer(inst, param->buffer_id);
+	if (!buf)
+		return -EINVAL;
 
-	pcie_device_dma_sync_buffer_dev(
-		inst->dev_id, inst, &pdev->dma_buffer[param->buffer_id].ptr,
-		&pdev->dma_buffer[param->buffer_id].ptr_dev,
-		pdev->dma_buffer[param->buffer_id].direction,
-		pdev->dma_buffer[param->buffer_id].size);
+	pcie_device_dma_sync_buffer_dev(inst->dev_id, inst, &buf->ptr,
+					&buf->ptr_dev, buf->direction,
+					buf->size);
 
+	unlock_dma_buffer(inst);
 	return 0;
 }
 
 long pcie_ioctl_dma_buffer_from_dev(struct tlkm_device *inst,
 				    struct tlkm_dma_buffer_op __user *param)
 {
-	struct tlkm_pcie_device *pdev =
-		(struct tlkm_pcie_device *)inst->private_data;
+	struct dma_buf *buf = lock_dma_buffer(inst, param->buffer_id);
+	if (!buf)
+		return -EINVAL;
 
-	pcie_device_dma_sync_buffer_cpu(
-		inst->dev_id, inst, &pdev->dma_buffer[param->buffer_id].ptr,
-		&pdev->dma_buffer[param->buffer_id].ptr_dev,
-		pdev->dma_buffer[param->buffer_id].direction,
-		pdev->dma_buffer[param->buffer_id].size);
+	pcie_device_dma_sync_buffer_cpu(inst->dev_id, inst, &buf->ptr,
+					&buf->ptr_dev, buf->direction,
+					buf->size);
 
+	unlock_dma_buffer(inst);
 	return 0;
 }
 
@@ -194,11 +231,22 @@ long pcie_ioctl_kernel_buffer_allocate(struct tlkm_device *inst,
 	struct tlkm_pcie_device *pdev =
 		(struct tlkm_pcie_device *)inst->private_data;
 
+	if (cmd->size == 0)
+		return -EINVAL;
 	if (cmd->size > 4UL << 20)
 		return -ENOMEM;
 
+	mutex_lock(&pdev->gp_buffer_mtx);
+	if (cmd->size > TLKM_GP_BUFFER_MAX_TOTAL - pdev->gp_buffer_bytes) {
+		mutex_unlock(&pdev->gp_buffer_mtx);
+		ERR("Total size of the kernel buffers would exceed %zu bytes",
+		     (size_t)TLKM_GP_BUFFER_MAX_TOTAL);
+		return -ENOMEM;
+	}
+
 	new = devm_kzalloc(&pdev->pdev->dev, sizeof(*new), GFP_KERNEL);
 	if (!new) {
+		mutex_unlock(&pdev->gp_buffer_mtx);
 		ERR("Failed to allocate list entry");
 		return -ENOMEM;
 	}
@@ -207,6 +255,7 @@ long pcie_ioctl_kernel_buffer_allocate(struct tlkm_device *inst,
 	new->buf = kmalloc(cmd->size, GFP_KERNEL);
 	if (!new->buf) {
 		devm_kfree(&pdev->pdev->dev, new);
+		mutex_unlock(&pdev->gp_buffer_mtx);
 		ERR("Failed to allocate kernel buffer of size 0x%zx", cmd->size);
 		return -ENOMEM;
 	}
@@ -218,6 +267,9 @@ long pcie_ioctl_kernel_buffer_allocate(struct tlkm_device *inst,
 		new->buffer_id = tail->buffer_id + 1;
 	}
 	list_add_tail(&new->list, &pdev->gp_buffer);
+	pdev->gp_buffer_bytes += cmd->size;
+	mutex_unlock(&pdev->gp_buffer_mtx);
+
 	cmd->buffer_id = new->buffer_id;
 	return 0;
 }
@@ -229,6 +281,7 @@ long pcie_ioctl_kernel_buffer_free(struct tlkm_device *inst,
 	struct tlkm_pcie_device *pdev =
 		(struct tlkm_pcie_device *)inst->private_data;
 
+	mutex_lock(&pdev->gp_buffer_mtx);
 	list_for_each_entry(old, &pdev->gp_buffer, list) {
 		if (old->buffer_id == cmd->buffer_id) {
 			list_del(&old->list);
@@ -236,11 +289,14 @@ long pcie_ioctl_kernel_buffer_free(struct tlkm_device *inst,
 				dma_unmap_single(&pdev->pdev->dev, old->dev_addr,
 						 old->size, DMA_FROM_DEVICE);
 			}
+			pdev->gp_buffer_bytes -= old->size;
 			kfree(old->buf);
 			devm_kfree(&pdev->pdev->dev, old);
+			mutex_unlock(&pdev->gp_buffer_mtx);
+			return 0;
 		}
-		return 0;
 	}
+	mutex_unlock(&pdev->gp_buffer_mtx);
 	return -ENOENT;
 }
 
@@ -251,18 +307,22 @@ long pcie_ioctl_kernel_buffer_map(struct tlkm_device *inst,
 	struct tlkm_pcie_device *pdev =
 		(struct tlkm_pcie_device *)inst->private_data;
 
+	mutex_lock(&pdev->gp_buffer_mtx);
 	list_for_each_entry(buf, &pdev->gp_buffer, list) {
 		if (buf->buffer_id == cmd->buffer_id) {
 			buf->dev_addr = dma_map_single(&pdev->pdev->dev, buf->buf,
 						       buf->size, DMA_TO_DEVICE);
 			if (dma_mapping_error(&pdev->pdev->dev, buf->dev_addr)) {
 				ERR("Failed to map kernel buffer for DMA");
+				mutex_unlock(&pdev->gp_buffer_mtx);
 				return -ENOMEM;
 			}
 			cmd->dev_addr = buf->dev_addr;
+			mutex_unlock(&pdev->gp_buffer_mtx);
 			return 0;
 		}
 	}
+	mutex_unlock(&pdev->gp_buffer_mtx);
 	return -ENOENT;
 }
 
@@ -273,14 +333,17 @@ long pcie_ioctl_kernel_buffer_unmap(struct tlkm_device *inst,
 	struct tlkm_pcie_device *pdev =
 		(struct tlkm_pcie_device *)inst->private_data;
 
+	mutex_lock(&pdev->gp_buffer_mtx);
 	list_for_each_entry(buf, &pdev->gp_buffer, list) {
 		if (buf->buffer_id == cmd->buffer_id) {
 			dma_unmap_single(&pdev->pdev->dev, buf->dev_addr,
 					 buf->size, DMA_FROM_DEVICE);
 			buf->dev_addr = 0;
+			mutex_unlock(&pdev->gp_buffer_mtx);
 			return 0;
 		}
 	}
+	mutex_unlock(&pdev->gp_buffer_mtx);
 	return -ENOENT;
 }
 

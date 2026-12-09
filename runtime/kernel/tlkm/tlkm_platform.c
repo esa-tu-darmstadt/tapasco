@@ -127,7 +127,19 @@ void tlkm_platform_mmap_exit(struct tlkm_device *dev,
 	       "unmapped remaining I/O regions of '%s'", dev->name);
 }
 
-inline void *addr2map_off(struct tlkm_device *dev, dev_addr_t const addr)
+static size_t region_size(struct tlkm_device *dev, dev_addr_t const addr)
+{
+	if (addr == 0)
+		return dev->cls->platform.status.size;
+	if (addr == 4096)
+		return dev->arch.size;
+	if (addr == 8192)
+		return dev->plat.size;
+	return 0;
+}
+
+inline void *addr2map_off(struct tlkm_device *dev, dev_addr_t const addr,
+			  size_t *size)
 {
 	struct platform *p = &dev->cls->platform;
 	void *ptr = 0;
@@ -138,9 +150,8 @@ inline void *addr2map_off(struct tlkm_device *dev, dev_addr_t const addr)
 		ptr = (void *)dev->base_offset + dev->arch.base;
 	} else if (addr == 8192) {
 		ptr = (void *)dev->base_offset + dev->plat.base;
-	} else if (dev->cls->addr2map) {
-		ptr = dev->cls->addr2map(dev, addr);
 	}
+	*size = region_size(dev, addr);
 	return ptr;
 }
 
@@ -168,7 +179,13 @@ long tlkm_platform_read(struct tlkm_device *dev, struct tlkm_copy_cmd *cmd)
 		DEVERR(dev->dev_id, "invalid address: %pad", &cmd->dev_addr);
 		return -ENXIO;
 	}
-	buf = kzalloc(cmd->length, GFP_ATOMIC);
+	if (cmd->length > region_size(dev, cmd->dev_addr)) {
+		DEVERR(dev->dev_id, "read of %zu bytes exceeds register space",
+		       cmd->length);
+		return -EINVAL;
+	}
+	if (!(buf = kzalloc(cmd->length, GFP_KERNEL)))
+		return -ENOMEM;
 	memcpy_fromio(buf, ptr, cmd->length);
 	if ((ret = copy_to_user((u32 __user *)cmd->user_addr, buf,
 				cmd->length))) {
@@ -191,7 +208,13 @@ long tlkm_platform_write(struct tlkm_device *dev, struct tlkm_copy_cmd *cmd)
 		DEVERR(dev->dev_id, "invalid address: %pad", &cmd->dev_addr);
 		return -ENXIO;
 	}
-	buf = kzalloc(cmd->length, GFP_ATOMIC);
+	if (cmd->length > region_size(dev, cmd->dev_addr)) {
+		DEVERR(dev->dev_id, "write of %zu bytes exceeds register space",
+		       cmd->length);
+		return -EINVAL;
+	}
+	if (!(buf = kzalloc(cmd->length, GFP_KERNEL)))
+		return -ENOMEM;
 	if ((ret = copy_from_user(buf, (u32 __user *)cmd->user_addr,
 				  cmd->length))) {
 		DEVERR(dev->dev_id,

@@ -66,6 +66,7 @@ static int claim_device(struct tlkm_pcie_device *pdev)
 	}
 
 	INIT_LIST_HEAD(&pdev->gp_buffer);
+	mutex_init(&pdev->gp_buffer_mtx);
 	dev_set_drvdata(&dev->dev, pdev);
 
 	/* read out pci bar 0 settings */
@@ -347,6 +348,8 @@ int pcie_device_create(struct tlkm_device *dev, void *data)
 		DEVERR(dev->dev_id, "failed to claim PCIe device: %d", ret);
 		goto err_no_device;
 	}
+	// the BAR limits the address space the status core may describe
+	dev->addr_space_len = (size_t)pdev->phy_len_bar0;
 	DEVLOG(dev->dev_id, TLKM_LF_PCIE, "configuring PCIe device ...");
 	if ((ret = configure_device(pdev->pdev))) {
 		DEVERR(dev->dev_id, "failed to configure device: %d", ret);
@@ -356,6 +359,7 @@ int pcie_device_create(struct tlkm_device *dev, void *data)
 
 	memset(pdev->dma_buffer, 0,
 	       TLKM_PCIE_NUM_DMA_BUFFERS * sizeof(pdev->dma_buffer[0]));
+	mutex_init(&pdev->dma_buffer_mtx);
 
 	return 0;
 
@@ -486,6 +490,7 @@ void pcie_device_miscdev_close(struct tlkm_device *dev)
 	dev_addr_t mmu_base;
 #endif
 
+	mutex_lock(&pdev->dma_buffer_mtx);
 	for (i = 0; i < TLKM_PCIE_NUM_DMA_BUFFERS; ++i) {
 		if (pdev->dma_buffer[i].ptr != 0) {
 			pcie_device_dma_free_buffer(
@@ -496,6 +501,9 @@ void pcie_device_miscdev_close(struct tlkm_device *dev)
 			pdev->dma_buffer[i].size = 0;
 		}
 	}
+	mutex_unlock(&pdev->dma_buffer_mtx);
+
+	mutex_lock(&pdev->gp_buffer_mtx);
 	list_for_each_entry_safe(buf, tmp, &pdev->gp_buffer, list) {
 		if (buf->dev_addr)
 			dma_unmap_single(&pdev->pdev->dev, buf->dev_addr,
@@ -504,6 +512,8 @@ void pcie_device_miscdev_close(struct tlkm_device *dev)
 		list_del(&buf->list);
 		devm_kfree(&pdev->pdev->dev, buf);
 	}
+	pdev->gp_buffer_bytes = 0;
+	mutex_unlock(&pdev->gp_buffer_mtx);
 
 #if defined(EN_SVM) && LINUX_VERSION_CODE >= KERNEL_VERSION(5,10,0)
 	mmu_base =
@@ -522,18 +532,32 @@ int pcie_device_dma_allocate_buffer(dev_id_t dev_id, struct tlkm_device *dev,
 	struct tlkm_pcie_device *pdev =
 		(struct tlkm_pcie_device *)dev->private_data;
 	int err = 0;
-	*buffer = kmalloc(size, 0);
+	if (size == 0) {
+		DEVERR(dev_id, "Cannot allocate empty DMA buffer");
+		return -EINVAL;
+	}
+	if (size > TLKM_DMA_BUFFER_MAX_SIZE) {
+		DEVERR(dev_id,
+		       "DMA buffer size %zu exceeds the maximum of %zu bytes",
+		       size, (size_t)TLKM_DMA_BUFFER_MAX_SIZE);
+		return -EINVAL;
+	}
+	// Buffers are mapped to user space, so they must consist of whole
+	// zeroed pages that are not shared with other kernel data.
+	*buffer = alloc_pages_exact(PAGE_ALIGN(size), GFP_KERNEL | __GFP_ZERO);
 	DEVLOG(dev_id, TLKM_LF_DEVICE,
 	       "Allocated %zd bytes at kernel address %p trying to map into DMA space...",
 	       size, *buffer);
 	if (*buffer) {
-		memset(*buffer, 0, size);
 		*dev_handle =
 			dma_map_single(&pdev->pdev->dev, *buffer, size,
 				       direction == FROM_DEV ? DMA_FROM_DEVICE :
 							       DMA_TO_DEVICE);
 		if (dma_mapping_error(&pdev->pdev->dev, *dev_handle)) {
 			DEVERR(dev_id, "DMA Mapping error");
+			free_pages_exact(*buffer, PAGE_ALIGN(size));
+			*buffer = 0;
+			*dev_handle = 0;
 			err = -EFAULT;
 		}
 	} else {
@@ -561,7 +585,9 @@ void pcie_device_dma_free_buffer(dev_id_t dev_id, struct tlkm_device *dev,
 		*dev_handle = 0;
 	}
 	if (*buffer) {
-		kfree(*buffer);
+		// Pages still mapped to user space are only released when the
+		// last mapping is removed.
+		free_pages_exact(*buffer, PAGE_ALIGN(size));
 		*buffer = 0;
 	}
 }
@@ -592,21 +618,41 @@ pcie_device_dma_sync_buffer_dev(dev_id_t dev_id, struct tlkm_device *dev,
 	return 0;
 }
 
-inline void *pcie_device_addr2map_off(struct tlkm_device *dev,
-				      dev_addr_t const addr)
+int pcie_device_mmap_dma_buffer(struct tlkm_device *dev, size_t buffer_id,
+				struct vm_area_struct *vm)
 {
 	struct tlkm_pcie_device *pdev =
 		(struct tlkm_pcie_device *)dev->private_data;
-	void *ptr = 0;
-	size_t buffer_requested = (addr / 4096) - 4;
-	DEVLOG(dev->dev_id, TLKM_LF_DEVICE, "Request for offset to buffer %zu",
-	       buffer_requested);
+	size_t const sz = vm->vm_end - vm->vm_start;
+	struct dma_buf *buf;
+	size_t off;
+	int ret = 0;
 
-	if (pdev->dma_buffer[buffer_requested].ptr != 0) {
-		DEVLOG(dev->dev_id, TLKM_LF_DEVICE, "Found offset as %p",
-		       pdev->dma_buffer[buffer_requested].ptr);
-		ptr = (void *)virt_to_phys(
-			pdev->dma_buffer[buffer_requested].ptr);
+	if (buffer_id >= TLKM_PCIE_NUM_DMA_BUFFERS)
+		return -ENXIO;
+
+	mutex_lock(&pdev->dma_buffer_mtx);
+	buf = &pdev->dma_buffer[buffer_id];
+	if (!buf->ptr) {
+		ret = -ENXIO;
+		goto out;
 	}
-	return ptr;
+	if (sz > PAGE_ALIGN(buf->size)) {
+		DEVERR(dev->dev_id,
+		       "mmap of %zu bytes exceeds DMA buffer %zu of %zu bytes",
+		       sz, buffer_id, buf->size);
+		ret = -EINVAL;
+		goto out;
+	}
+	// vm_insert_page takes a page reference, so freeing the buffer cannot
+	// release pages that are still mapped.
+	for (off = 0; off < sz; off += PAGE_SIZE) {
+		ret = vm_insert_page(vm, vm->vm_start + off,
+				     virt_to_page(buf->ptr + off));
+		if (ret)
+			goto out;
+	}
+out:
+	mutex_unlock(&pdev->dma_buffer_mtx);
+	return ret;
 }
