@@ -36,14 +36,30 @@ int tlkm_device_mmap(struct file *fp, struct vm_area_struct *vm)
 	struct tlkm_device *dp = device_from_file(fp);
 	ssize_t const sz = vm->vm_end - vm->vm_start;
 	ulong const off = vm->vm_pgoff << PAGE_SHIFT;
-	void *kptr = addr2map_off(dp, off);
+	size_t region_sz;
+	void *kptr;
 	DEVLOG(dp->dev_id, TLKM_LF_CONTROL, "received mmap: offset = 0x%08lx",
 	       off);
 
 	if (strncmp(dp->name, "sim", 3) != 0) {
+		// Offsets of 4 * 4096 and above select DMA buffer
+		// (offset / 4096) - 4.
+		if (off >= 4 * 4096) {
+			if (!dp->cls->mmap_buffer)
+				return -ENXIO;
+			return dp->cls->mmap_buffer(dp, off / 4096 - 4, vm);
+		}
+
+		kptr = addr2map_off(dp, off, &region_sz);
 		if (kptr == 0) {
 			DEVERR(dp->dev_id, "invalid address: 0x%08lx", off);
 			return -ENXIO;
+		}
+		if (sz > PAGE_ALIGN(region_sz)) {
+			DEVERR(dp->dev_id,
+			       "mmap of %zd bytes exceeds register space of %zu bytes",
+			       sz, region_sz);
+			return -EINVAL;
 		}
 
 		DEVLOG(dp->dev_id, TLKM_LF_CONTROL,

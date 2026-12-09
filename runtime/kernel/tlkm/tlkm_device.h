@@ -46,6 +46,7 @@ struct tlkm_device {
 	int vendor_id;
 	int product_id;
 	dev_addr_t base_offset; /* physical base offset of bitstream */
+	size_t addr_space_len; /* length of the device address space, 0 if not limited */
 	struct platform_mmap mmap; /* I/O remaps of register spaces */
 	tlkm_status status; /* bitstream information */
 	struct platform_regspace arch;
