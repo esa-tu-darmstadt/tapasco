@@ -60,15 +60,18 @@ final case class BulkImportJob(csvFile: Path) extends Job("bulkimport")
   * a fixed design frequency. Composition is performed for each [[tapasco.base.Target]],
   * i.e., each combination of [[tapasco.base.Architecture]] and [[tapasco.base.Platform]] given.
   *
-  * @param composition     Composition to synthesize micro-architecture for.
-  * @param designFrequency Operating frequency of PEs in the design.
-  * @param _implementation Composer Implementation (e.g., Vivado).
-  * @param _architectures  Name list of [[tapasco.base.Architecture]] instances.
-  * @param _platforms      Name list of [[tapasco.base.Platform]] instances.
-  * @param features        List of [[tapasco.base.Feature]] configurations for the design (opt.).
-  * @param debugMode       Debug mode name (opt.).
-  * @param effortLevel     Synthesis effort level (opt.).
-  * @param skipSynthesis   Skip final synthesis and bitstream generation (opt.).
+  * @param composition      Composition to synthesize micro-architecture for.
+  * @param designFrequency  Operating frequency of PEs in the design.
+  * @param _implementation  Composer Implementation (e.g., Vivado).
+  * @param _architectures   Name list of [[tapasco.base.Architecture]] instances.
+  * @param _platforms       Name list of [[tapasco.base.Platform]] instances.
+  * @param features         List of [[tapasco.base.Feature]] configurations for the design (opt.).
+  * @param debugMode        Debug mode name (opt.).
+  * @param effortLevel      Synthesis effort level (opt.).
+  * @param skipSynthesis    Skip final synthesis and bitstream generation (opt.).
+  * @param deleteProjects   Delete the Vivado project files after the run (opt.).
+  * @param extraPlugins     Additional plugin files (or directories of *.tcl files) sourced as platform plugins (opt.).
+  * @param extraConstraints Additional XDC files (or directories of *.xdc files) added to the Vivado project (opt.).
   **/
 final case class ComposeJob(
                              composition: Composition,
@@ -80,7 +83,9 @@ final case class ComposeJob(
                              debugMode: Option[String] = None,
                              effortLevel: Option[String] = None,
                              skipSynthesis: Option[Boolean] = None,
-                             deleteProjects: Option[Boolean] = None) extends Job("compose") {
+                             deleteProjects: Option[Boolean] = None,
+                             extraPlugins: Option[Seq[Path]] = None,
+                             extraConstraints: Option[Seq[Path]] = None) extends Job("compose") {
   /** Returns the selected composer tool implementation. */
   lazy val implementation: Composer.Implementation = Composer.Implementation(_implementation)
 
@@ -95,6 +100,13 @@ final case class ComposeJob(
   /** Returns a list of [[tapasco.base.Target]]s selected in this job. */
   def targets: Seq[Target] =
     for {a <- architectures.toSeq.sortBy(_.name); p <- platforms.toSeq.sortBy(_.name)} yield Target(a, p)
+
+  /** Returns a copy with relative extra plugin/constraint paths resolved against `base` and made absolute. */
+  def resolvePaths(base: Path): ComposeJob = {
+    def abs(ps: Option[Seq[Path]]): Option[Seq[Path]] =
+      ps map (_ map (p => base.toAbsolutePath.resolve(p).normalize()))
+    copy(extraPlugins = abs(extraPlugins), extraConstraints = abs(extraConstraints))
+  }
 }
 
 /**
@@ -285,4 +297,16 @@ object HighLevelSynthesisJob extends Builds[HighLevelSynthesisJob]
 
 object DesignSpaceExplorationJob extends Builds[DesignSpaceExplorationJob]
 
-object Job extends Builds[Job]
+object Job extends Builds[Job] {
+  /** Resolves relative paths in a job against `base`, e.g. the directory containing the jobs file. */
+  def resolvePaths(job: Job, base: Path): Job = job match {
+    case cj: ComposeJob => cj.resolvePaths(base)
+    case j => j
+  }
+
+  /** Resolves relative paths in jobs read from the file at `file` against that file's directory. */
+  def resolvePathsFrom(jobs: Seq[Job], file: Path): Seq[Job] = {
+    val base = Option(file.toAbsolutePath.getParent) getOrElse file.toAbsolutePath
+    jobs map (resolvePaths(_, base))
+  }
+}

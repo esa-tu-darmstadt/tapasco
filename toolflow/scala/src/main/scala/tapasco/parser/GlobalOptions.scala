@@ -150,12 +150,12 @@ private object GlobalOptions {
 
   private def readJobsFile(p: Path): Seq[Job] =
     Json.fromJson[Seq[Job]](Json.parse(Source.fromFile(p.toString).getLines mkString "")) match {
-      case s: JsSuccess[Seq[Job]] => s.get
+      case s: JsSuccess[Seq[Job]] => Job.resolvePathsFrom(s.get, p)
       case e: JsError => throw new Exception(e.toString)
     }
 
   private def loadConfigFromFile(p: Path): Configuration = Configuration.from(p) match {
-    case Right(c) => c
+    case Right(c) => c jobs Job.resolvePathsFrom(c.jobs, p)
     case Left(e) => throw e
   }
 }
