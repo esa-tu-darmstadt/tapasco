@@ -36,29 +36,45 @@ int pcie_irqs_init(struct tlkm_device *dev, struct list_head *interrupts)
 	struct tlkm_pcie_device *pdev =
 		(struct tlkm_pcie_device *)dev->private_data;
 
-	pdev->ack_register =
-		(volatile uint32_t *)(dev->mmap.plat +
-				      tlkm_status_get_component_base(
-					      dev, "PLATFORM_COMPONENT_INTC0") +
-				      0x8120);
+	// The INTC0 offset comes from the bitstream controlled status core;
+	// reject it unless the whole register is inside the platform space.
+	dev_addr_t intc0 = tlkm_status_get_component_base(
+		dev, "PLATFORM_COMPONENT_INTC0");
+
+	pdev->ack_register = NULL;
+	if (intc0 != (dev_addr_t)-1) {
+		if (intc0 > dev->plat.size ||
+		    dev->plat.size - intc0 < 0x8124) {
+			DEVERR(dev->dev_id,
+			       "INTC0 component at 0x%llx is outside the platform register space",
+			       (unsigned long long)intc0);
+			return -EINVAL;
+		}
+		pdev->ack_register =
+			(volatile uint32_t *)(dev->mmap.plat + intc0 + 0x8120);
+	}
 
 	// set GIER of QDMA interrupt controller
-	if (pcie_is_qdma_in_use(dev))
-		iowrite32(1, dev->mmap.plat +
-			  tlkm_status_get_component_base(
-					     dev, "PLATFORM_COMPONENT_INTC0") +
-			  0x8104);
+	if (pcie_is_qdma_in_use(dev)) {
+		if (intc0 == (dev_addr_t)-1) {
+			DEVERR(dev->dev_id,
+			       "QDMA in use but the status core has no INTC0 component");
+			return -EINVAL;
+		}
+		iowrite32(1, dev->mmap.plat + intc0 + 0x8104);
+	}
 	return 0;
 }
 
 void pcie_irqs_exit(struct tlkm_device *dev)
 {
+	dev_addr_t intc0 = tlkm_status_get_component_base(
+		dev, "PLATFORM_COMPONENT_INTC0");
+
 	// reset GIER of QDMA interrupt controller
-	if (pcie_is_qdma_in_use(dev))
-		iowrite32(0, dev->mmap.plat +
-				     tlkm_status_get_component_base(
-					     dev, "PLATFORM_COMPONENT_INTC0") +
-				     0x8104);
+	if (pcie_is_qdma_in_use(dev) && intc0 != (dev_addr_t)-1 &&
+	    intc0 <= dev->plat.size && dev->plat.size - intc0 >= 0x8108)
+		iowrite32(0, dev->mmap.plat + intc0 + 0x8104);
 }
 
 irqreturn_t intr_handler_platform(int irq, void *data)
@@ -68,7 +84,8 @@ irqreturn_t intr_handler_platform(int irq, void *data)
 	if (mapping->eventfd != 0) {
 		compat_eventfd_signal(mapping->eventfd, 1);
 	}
-	dev->ack_register[0] = mapping->irq_no;
+	if (dev->ack_register)
+		dev->ack_register[0] = mapping->irq_no;
 	return IRQ_HANDLED;
 }
 

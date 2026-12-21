@@ -22,14 +22,21 @@
 #define PCIE_DEVICE_H__
 
 #include <linux/workqueue.h>
+#include <linux/mm.h>
+#include <linux/mutex.h>
 #include <linux/version.h>
 #include "tlkm_types.h"
-#include "dma/tlkm_dma.h"
 #include "pcie/pcie_irq.h"
 #include "pcie/pcie_irq_aws.h"
 #include "zynq/zynq_irq.h"
 
 #define TLKM_PCIE_NUM_DMA_BUFFERS 32
+/* one order-10 (MAX_ORDER) allocation of whole pages at most */
+#define TLKM_DMA_BUFFER_MAX_SIZE (4UL << 20)
+/* cap on the total size of the kernel buffers of one device */
+#define TLKM_GP_BUFFER_MAX_TOTAL (256UL << 20)
+
+typedef enum { TO_DEV, FROM_DEV } dma_direction_t;
 
 uint32_t get_xdma_reg_addr(uint32_t target, uint32_t channel, uint32_t offset);
 
@@ -57,8 +64,8 @@ int pcie_device_dma_sync_buffer_dev(dev_id_t dev_id, struct tlkm_device *dev,
 
 void pcie_device_miscdev_close(struct tlkm_device *dev);
 
-inline void *pcie_device_addr2map_off(struct tlkm_device *dev,
-				      dev_addr_t const addr);
+int pcie_device_mmap_dma_buffer(struct tlkm_device *dev, size_t buffer_id,
+				struct vm_area_struct *vm);
 
 struct dma_buf {
 	void *ptr;
@@ -85,7 +92,10 @@ struct tlkm_pcie_device {
 	int link_width;
 	int link_speed;
 	struct dma_buf dma_buffer[TLKM_PCIE_NUM_DMA_BUFFERS];
+	struct mutex dma_buffer_mtx; /* protects dma_buffer */
+	struct mutex gp_buffer_mtx; /* protects gp_buffer and gp_buffer_bytes */
 	struct list_head gp_buffer;
+	size_t gp_buffer_bytes; /* sum of the sizes of all gp_buffer entries */
 	volatile uint32_t *ack_register;
 	volatile uint32_t *ack_register_aws;
 	struct list_head *interrupts;

@@ -161,18 +161,6 @@ static inline long sim_ioctl_copyfrom_free(struct tlkm_device *inst,
   return 0;
 }
 
-static inline long sim_ioctl_read(struct tlkm_device *inst,
-				   struct tlkm_copy_cmd *cmd)
-{
-	return tlkm_platform_read(inst, cmd);
-}
-
-static inline long sim_ioctl_write(struct tlkm_device *inst,
-				    struct tlkm_copy_cmd *cmd)
-{
-	return tlkm_platform_write(inst, cmd);
-}
-
 static inline long sim_ioctl_svm_launch(struct tlkm_device *inst,
 					 struct tlkm_svm_init_cmd *cmd)
 {

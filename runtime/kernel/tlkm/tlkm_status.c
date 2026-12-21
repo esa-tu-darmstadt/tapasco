@@ -44,6 +44,15 @@ bool add_component(pb_istream_t *stream, const pb_field_t *field, void **arg)
 	tapasco_status_Platform plat = tapasco_status_Platform_init_zero;
 	add_component_helper_t *help = *arg;
 	bool ret = false;
+
+	// The status core is bitstream controlled: never write past
+	// dev->components[TLKM_COMPONENT_MAX].
+	if (help->cntr >= TLKM_COMPONENT_MAX) {
+		DEVERR(help->dev->dev_id,
+		       "status core has more than %d platform components",
+		       TLKM_COMPONENT_MAX);
+		return false;
+	}
 	plat.name = (pb_callback_t){
 		{
 			.decode = &parse_string,

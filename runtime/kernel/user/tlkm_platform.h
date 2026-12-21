@@ -61,7 +61,6 @@ struct platform_mmap {
 };
 
 struct tlkm_device;
-struct tlkm_copy_cmd;
 
 int tlkm_platform_status_init(struct tlkm_device *dev,
 			      struct platform_mmap *mmap);
@@ -72,11 +71,8 @@ int tlkm_platform_mmap_init(struct tlkm_device *dev,
 void tlkm_platform_mmap_exit(struct tlkm_device *dev,
 			     struct platform_mmap *mmap);
 
-long tlkm_platform_read(struct tlkm_device *dev, struct tlkm_copy_cmd *cmd);
-long tlkm_platform_write(struct tlkm_device *dev, struct tlkm_copy_cmd *cmd);
-
-void *addr2map_off(struct tlkm_device *dev, dev_addr_t const addr);
-void __iomem *addr2map(struct tlkm_device *dev, dev_addr_t const addr);
+void *addr2map_off(struct tlkm_device *dev, dev_addr_t const addr,
+		   size_t *size);
 
 #endif /* __KERNEL__ */
 

@@ -115,8 +115,6 @@ struct tlkm_svm_migrate_cmd {
 			struct tlkm_bulk_cmd)                                  \
 	_TLKM_DEV_IOCTL(COPYFROM_FREE, copyfrom_free, 0x21,                    \
 			struct tlkm_bulk_cmd)                                  \
-	_TLKM_DEV_IOCTL(READ, read, 0x30, struct tlkm_copy_cmd)                \
-	_TLKM_DEV_IOCTL(WRITE, write, 0x31, struct tlkm_copy_cmd)              \
 	_TLKM_DEV_IOCTL(DMA_BUFFER_ALLOCATE, dma_buffer_allocate, 0x40,        \
 			struct tlkm_dma_buffer_allocate)                       \
 	_TLKM_DEV_IOCTL(DMA_BUFFER_FREE, dma_buffer_free, 0x41,                \

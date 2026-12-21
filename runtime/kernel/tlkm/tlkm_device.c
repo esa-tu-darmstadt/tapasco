@@ -87,6 +87,25 @@ int tlkm_device_init(struct tlkm_device *dev, void *data)
 			(dev->status.platform_base.base),
 			(dev->status.platform_base.size));
 
+		// The status core is bitstream controlled; the register
+		// spaces it describes must stay inside the device address
+		// space (the BAR of the PCIe device).
+		if (dev->addr_space_len &&
+		    (dev->arch.base > dev->addr_space_len ||
+		     dev->arch.size > dev->addr_space_len - dev->arch.base ||
+		     dev->plat.base > dev->addr_space_len ||
+		     dev->plat.size > dev->addr_space_len - dev->plat.base)) {
+			DEVERR(dev->dev_id,
+			       "register spaces arch 0x%lx+0x%lx, platform 0x%lx+0x%lx exceed the device address space of 0x%lx bytes",
+			       (unsigned long)dev->arch.base,
+			       (unsigned long)dev->arch.size,
+			       (unsigned long)dev->plat.base,
+			       (unsigned long)dev->plat.size,
+			       (unsigned long)dev->addr_space_len);
+			ret = -EINVAL;
+			goto err_status;
+		}
+
 		DEVLOG(dev->dev_id, TLKM_LF_DEVICE, "setup I/O remap regions ...");
 		if ((ret = tlkm_platform_mmap_init(dev, &dev->mmap))) {
 			DEVERR(dev->dev_id, "could not map I/O regions: %d", ret);

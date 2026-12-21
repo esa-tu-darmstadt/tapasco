@@ -29,6 +29,7 @@
 
 struct tlkm_device;
 struct tlkm_class;
+struct vm_area_struct;
 
 typedef int (*tlkm_class_create_f)(struct tlkm_device *, void *data);
 typedef void (*tlkm_class_destroy_f)(struct tlkm_device *);
@@ -50,8 +51,9 @@ typedef int (*tlkm_device_pirq_f)(struct tlkm_device *,
 typedef void (*tlkm_device_rirq_f)(struct tlkm_device *,
 				   struct tlkm_irq_mapping *mapping);
 
-typedef void *(*tlkm_class_addr2map_f)(struct tlkm_device *dev,
-				       dev_addr_t const addr);
+typedef int (*tlkm_class_mmap_buffer_f)(struct tlkm_device *dev,
+					size_t buffer_id,
+					struct vm_area_struct *vm);
 
 struct tlkm_class {
 	char name[TLKM_CLASS_NAME_LEN];
@@ -63,7 +65,7 @@ struct tlkm_class {
 	tlkm_class_miscdev_close_f miscdev_close;
 	tlkm_class_probe_f probe;
 	tlkm_class_remove_f remove;
-	tlkm_class_addr2map_f addr2map;
+	tlkm_class_mmap_buffer_f mmap_buffer;
 	tlkm_device_ioctl_f ioctl; /* ioctl implementation */
 	tlkm_device_init_irq_f init_interrupts;
 	tlkm_device_exit_irq_f exit_interrupts;

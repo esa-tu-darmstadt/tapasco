@@ -22,6 +22,7 @@
 #include <linux/bug.h>
 #include <linux/miscdevice.h>
 #include <linux/eventfd.h>
+#include <linux/err.h>
 #include "tlkm_logging.h"
 #include "tlkm_device_ioctl.h"
 #include "tlkm_device_ioctl_cmds.h"
@@ -147,7 +148,18 @@ long tlkm_device_reg_int(struct file *fp, unsigned int ioctl,
 		return result;
 	}
 
-	new_entry->eventfd = eventfd_ctx_fdget(s.fd);
+	{
+		struct eventfd_ctx *ectx = eventfd_ctx_fdget(s.fd);
+
+		if (IS_ERR(ectx)) {
+			DEVERR(c->dev_id, "%d is not an eventfd: %ld",
+			       s.fd, PTR_ERR(ectx));
+			dev->cls->rirq(dev, new_entry);
+			kfree(new_entry);
+			return PTR_ERR(ectx);
+		}
+		new_entry->eventfd = ectx;
+	}
 
 	if (list_empty(&c->interrupts)) {
 		DEVLOG(c->dev_id, TLKM_LF_CONTROL, "Inserted at the start");
